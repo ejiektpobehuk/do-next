@@ -263,7 +263,12 @@ fn source_summary(source: &SourceConfig) -> String {
                 config::types::GitlabRole::Author => "author",
                 config::types::GitlabRole::Any => "anyone",
             };
-            format!("{role} / {} in {scope}", filters.state.as_str())
+            let authored = match &filters.author {
+                Some(author) => format!(" by {author}"),
+                None if filters.not_author.is_empty() => String::new(),
+                None => format!(" not by {}", filters.not_author.join(", ")),
+            };
+            format!("{role} / {} in {scope}{authored}", filters.state.as_str())
         }
         SourceKind::Standup => {
             let schedule = source

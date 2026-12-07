@@ -17,6 +17,9 @@ All notable changes to `do-next` are documented here.
 - GitLab merge requests as a source kind (`kind: "gitlab"`) — read-only rows
   with approval and CI state, sorted, badged, cached and searched like every
   other source
+- GitLab sources filter by who opened the merge request: `author` keeps only
+  one username's, `not_author` drops a list of them (`"me"` for your own) —
+  e.g. bot merge requests in a block of their own, out of the review queue
 - `$EDITOR` support for text fields in the new issue form.
 - Linked issues support for the new issue form
 - Labels support for the new issue form

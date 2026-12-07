@@ -869,6 +869,37 @@ mod tests {
         });
         assert!(validate_source_config(&empty_username).is_err());
 
+        for filters in [
+            types::GitlabFilters {
+                author: Some(" ".into()),
+                ..Default::default()
+            },
+            types::GitlabFilters {
+                not_author: vec!["bot".into(), String::new()],
+                ..Default::default()
+            },
+            // `role: "author"` already says whose merge requests these are.
+            types::GitlabFilters {
+                role: types::GitlabRole::Author,
+                author: Some("bot".into()),
+                ..Default::default()
+            },
+            // "Only theirs" and "anyone's but theirs" cannot both hold.
+            types::GitlabFilters {
+                author: Some("bot".into()),
+                not_author: vec!["other-bot".into()],
+                ..Default::default()
+            },
+        ] {
+            assert!(validate_source_config(&gitlab_source(filters)).is_err());
+        }
+
+        let reviewer_minus_bot = gitlab_source(types::GitlabFilters {
+            not_author: vec!["bot".into(), "me".into()],
+            ..Default::default()
+        });
+        assert!(validate_source_config(&reviewer_minus_bot).is_ok());
+
         let ok = gitlab_source(types::GitlabFilters {
             groups: vec!["acme/backend".into()],
             projects: vec!["backend/api".into()],
@@ -2110,6 +2141,30 @@ fn validate_gitlab_filters(source_id: &str, filters: &types::GitlabFilters) -> R
     {
         return Err(anyhow!(
             "source '{source_id}': `username` must not be empty (omit it to use your own)"
+        ));
+    }
+    if let Some(author) = &filters.author
+        && author.trim().is_empty()
+    {
+        return Err(anyhow!(
+            "source '{source_id}': `author` must not be empty (omit it instead)"
+        ));
+    }
+    if filters.not_author.iter().any(|name| name.trim().is_empty()) {
+        return Err(anyhow!(
+            "source '{source_id}': `not_author` entries must not be empty"
+        ));
+    }
+    if filters.author.is_some() && filters.role == types::GitlabRole::Author {
+        return Err(anyhow!(
+            "source '{source_id}': `author` cannot be combined with `role: \"author\"` — \
+             the role already names the author (set `username` instead)"
+        ));
+    }
+    if filters.author.is_some() && !filters.not_author.is_empty() {
+        return Err(anyhow!(
+            "source '{source_id}': `author` and `not_author` cannot both be set — \
+             `author` alone already excludes everyone else"
         ));
     }
     Ok(())
