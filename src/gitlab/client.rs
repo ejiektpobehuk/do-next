@@ -17,7 +17,7 @@ use super::auth::GitlabAuth;
 use super::types::{
     ApiApprovals, ApiEvent, ApiMergeRequest, ApiMergeRequestDetail, ApiProject, ApiUser,
     MergeRequest, apply_enriched_fields, build_mr_query, build_standup_mr_query, encode_path,
-    needs_current_user, to_display,
+    excluded_authors, is_authored_by, needs_current_user, to_display,
 };
 
 /// Page size for list endpoints (GitLab's maximum).
@@ -222,11 +222,15 @@ impl GitlabClient {
         )
         .await?;
 
+        // The server filtered out at most one of these; drop the rest here.
+        let excluded = excluded_authors(filters, me.as_deref());
         let mut seen: HashSet<(u64, u64)> = HashSet::new();
         let mut out: Vec<MergeRequest> = Vec::new();
         for batch in per_endpoint {
             for api_mr in batch {
-                if seen.insert((api_mr.project_id, api_mr.iid)) {
+                if !is_authored_by(&api_mr, &excluded)
+                    && seen.insert((api_mr.project_id, api_mr.iid))
+                {
                     out.push(to_display(api_mr));
                 }
             }

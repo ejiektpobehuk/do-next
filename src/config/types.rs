@@ -827,6 +827,22 @@ pub struct GitlabFilters {
     pub role: GitlabRole,
     /// Whose queue to read. Absent = the token's own user.
     pub username: Option<String>,
+    /// Keep only merge requests opened by this username, on top of `role` —
+    /// e.g. `role: "reviewer"` + `author: "renovate-bot"` is "the bot's merge
+    /// requests waiting on me". Not valid with `role: "author"`, which
+    /// already names the author.
+    pub author: Option<String>,
+    /// Drop merge requests opened by any of these usernames — the complement
+    /// of `author`, for keeping a bot's noise (or your own merge requests) out
+    /// of a review queue. `"me"` stands for the token's own user, so a shared
+    /// config needs no handle spelled out.
+    ///
+    /// GitLab's `not[author_username]` takes a single username, so only the
+    /// first entry is filtered by the server; the rest are dropped after the
+    /// fetch. List the noisiest author first — that is the one worth not
+    /// downloading.
+    #[serde(default)]
+    pub not_author: Vec<String>,
     #[serde(default)]
     pub state: GitlabState,
     /// Group full paths (e.g. "backend" or "acme/backend"). Absent = the

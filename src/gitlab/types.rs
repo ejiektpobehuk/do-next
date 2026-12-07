@@ -459,6 +459,18 @@ pub fn build_mr_query(filters: &GitlabFilters, me: Option<&str>) -> Vec<(String,
         q.push((param.into(), username.into()));
     }
 
+    // Config validation rejects `author` alongside `role: "author"`, so this
+    // never sends a second `author_username`.
+    if let Some(author) = &filters.author {
+        q.push(("author_username".into(), author.clone()));
+    }
+    // GitLab accepts one excluded author (a comma list matches nobody, a
+    // repeated param is a 400), so the server only gets the first; the client
+    // applies the whole list afterwards — see `excluded_authors`.
+    if let Some(first) = excluded_authors(filters, me).into_iter().next() {
+        q.push(("not[author_username]".into(), first));
+    }
+
     if !filters.labels.is_empty() {
         q.push(("labels".into(), filters.labels.join(",")));
     }
@@ -496,10 +508,40 @@ pub fn build_standup_mr_query(me: &str, since: DateTime<Utc>) -> Vec<(String, St
     ]
 }
 
+/// The `not_author` handle that stands for the token's own user.
+pub const NOT_AUTHOR_ME: &str = "me";
+
+/// The usernames whose merge requests a source drops, with `"me"` resolved to
+/// the token's own user. An unresolvable `"me"` is skipped rather than sent as
+/// a literal username.
+pub fn excluded_authors(filters: &GitlabFilters, me: Option<&str>) -> Vec<String> {
+    filters
+        .not_author
+        .iter()
+        .filter_map(|name| {
+            if name == NOT_AUTHOR_ME {
+                me.map(str::to_owned)
+            } else {
+                Some(name.clone())
+            }
+        })
+        .collect()
+}
+
+/// True when one of `usernames` opened the merge request. A merge request
+/// with no author on record (a deleted account) matches nobody.
+pub fn is_authored_by(mr: &ApiMergeRequest, usernames: &[String]) -> bool {
+    mr.author
+        .as_ref()
+        .is_some_and(|author| usernames.contains(&author.username))
+}
+
 /// True when the source needs the token's own username resolved before it can
-/// query (a user-scoped role with no explicit `username`).
-pub const fn needs_current_user(filters: &GitlabFilters) -> bool {
-    !matches!(filters.role, GitlabRole::Any) && filters.username.is_none()
+/// query: a user-scoped role with no explicit `username`, or a `not_author`
+/// list that names `"me"`.
+pub fn needs_current_user(filters: &GitlabFilters) -> bool {
+    (!matches!(filters.role, GitlabRole::Any) && filters.username.is_none())
+        || filters.not_author.iter().any(|name| name == NOT_AUTHOR_ME)
 }
 
 /// Percent-encode a namespace path for use as a single URL path segment
@@ -592,6 +634,50 @@ mod tests {
     }
 
     #[test]
+    fn author_filters_narrow_the_role_instead_of_replacing_it() {
+        let only = GitlabFilters {
+            author: Some("renovate-bot".into()),
+            ..Default::default()
+        };
+        let query = build_mr_query(&only, Some("me"));
+        assert_eq!(q(&query, "reviewer_username"), vec!["me"]);
+        assert_eq!(q(&query, "author_username"), vec!["renovate-bot"]);
+        assert!(q(&query, "not[author_username]").is_empty());
+
+        let except = GitlabFilters {
+            not_author: vec!["renovate-bot".into(), "me".into()],
+            ..Default::default()
+        };
+        let query = build_mr_query(&except, Some("me-handle"));
+        assert_eq!(q(&query, "reviewer_username"), vec!["me-handle"]);
+        // One excluded author is all the API takes: the first goes out, the
+        // rest are the client's job.
+        assert_eq!(q(&query, "not[author_username]"), vec!["renovate-bot"]);
+        assert!(q(&query, "author_username").is_empty());
+        assert_eq!(
+            excluded_authors(&except, Some("me-handle")),
+            vec!["renovate-bot", "me-handle"]
+        );
+    }
+
+    #[test]
+    fn not_author_me_resolves_to_the_token_user() {
+        let filters = GitlabFilters {
+            role: GitlabRole::Any,
+            not_author: vec!["me".into()],
+            ..Default::default()
+        };
+        // `role: "any"` alone needs no user lookup; `"me"` brings it back.
+        assert!(needs_current_user(&filters));
+        let query = build_mr_query(&filters, Some("me-handle"));
+        assert_eq!(q(&query, "not[author_username]"), vec!["me-handle"]);
+        assert!(q(&query, "reviewer_username").is_empty());
+        // Never sent as a literal username when it cannot be resolved.
+        assert!(excluded_authors(&filters, None).is_empty());
+        assert!(q(&build_mr_query(&filters, None), "not[author_username]").is_empty());
+    }
+
+    #[test]
     fn draft_filter_maps_to_the_boolean_param() {
         for (draft, expected) in [
             (DraftFilter::Include, vec![]),
@@ -645,6 +731,16 @@ mod tests {
         "blocking_discussions_resolved": false,
         "references": { "short": "!12", "full": "backend/api!12" }
     }"#;
+
+    #[test]
+    fn is_authored_by_matches_on_the_username_not_the_display_name() {
+        let mut api: ApiMergeRequest = serde_json::from_str(LIST_PAYLOAD).expect("payload parses");
+        assert!(is_authored_by(&api, &["bot".into(), "hedy".into()]));
+        assert!(!is_authored_by(&api, &["Hedy L".into()]));
+        assert!(!is_authored_by(&api, &[]));
+        api.author = None;
+        assert!(!is_authored_by(&api, &["hedy".into()]));
+    }
 
     #[test]
     fn to_display_maps_a_realistic_list_payload() {
