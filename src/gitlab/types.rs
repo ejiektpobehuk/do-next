@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
-use crate::config::types::{DraftFilter, GitlabFilters, GitlabLabel, GitlabRole};
+use crate::config::types::{ArchivedFilter, DraftFilter, GitlabFilters, GitlabLabel, GitlabRole};
 
 // ── Wire types ────────────────────────────────────────────────────────────────
 
@@ -469,6 +469,15 @@ pub fn build_mr_query(filters: &GitlabFilters, me: Option<&str>) -> Vec<(String,
         DraftFilter::Only => q.push(("draft".into(), "true".into())),
     }
 
+    // Always explicit: GitLab's own default differs per endpoint — the
+    // instance-wide list includes archived projects, the group list leaves
+    // them out — and a source should not change meaning with its scope.
+    let non_archived = match filters.archived {
+        ArchivedFilter::Exclude => "true",
+        ArchivedFilter::Include => "false",
+    };
+    q.push(("non_archived".into(), non_archived.into()));
+
     q
 }
 
@@ -546,6 +555,8 @@ mod tests {
         // Always sent: the unscoped endpoint defaults to created_by_me.
         assert_eq!(q(&query, "scope"), vec!["all"]);
         assert!(q(&query, "draft").is_empty());
+        // Archived projects are left out unless a source asks for them.
+        assert_eq!(q(&query, "non_archived"), vec!["true"]);
         assert!(q(&query, "labels").is_empty());
         assert!(needs_current_user(&GitlabFilters::default()));
     }
@@ -589,6 +600,23 @@ mod tests {
         let query = build_mr_query(&filters, Some("me-handle"));
         assert_eq!(q(&query, "reviewer_username"), vec!["someone-else"]);
         assert!(!needs_current_user(&filters));
+    }
+
+    #[test]
+    fn archived_filter_is_always_sent_explicitly() {
+        // Never left to GitLab's default, which differs between the
+        // instance-wide and the group endpoint.
+        for (archived, expected) in [
+            (ArchivedFilter::Exclude, "true"),
+            (ArchivedFilter::Include, "false"),
+        ] {
+            let filters = GitlabFilters {
+                archived,
+                ..Default::default()
+            };
+            let query = build_mr_query(&filters, Some("me"));
+            assert_eq!(q(&query, "non_archived"), vec![expected], "{archived:?}");
+        }
     }
 
     #[test]
