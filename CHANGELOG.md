@@ -49,6 +49,8 @@ All notable changes to `do-next` are documented here.
 - Config timezone offsets with a colon (`"+05:45"`) parsed as whole hours,
   silently dropping the minutes
 - HTTP 429 responses now retry once or twice, honouring `Retry-After`
+- GitLab sources no longer list merge requests left open in archived projects;
+  `archived: "include"` in a source's `gitlab` block brings them back
 
 ## v0.0.0-2026.7.14 — 2026-07-14
 

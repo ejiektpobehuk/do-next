@@ -760,6 +760,18 @@ impl GitlabState {
     }
 }
 
+/// Whether merge requests in archived projects are listed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ArchivedFilter {
+    /// The default: an archived project is read-only, so a merge request left
+    /// open in one can be neither reviewed to a merge nor closed from here —
+    /// it is not something to do next.
+    #[default]
+    Exclude,
+    Include,
+}
+
 /// How draft merge requests are treated.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -841,6 +853,12 @@ pub struct GitlabFilters {
     pub labels: Vec<String>,
     #[serde(default)]
     pub draft: DraftFilter,
+    /// Merge requests in archived projects: "exclude" (default) or "include".
+    /// Applies to the instance-wide and `groups` lists; a project named in
+    /// `projects` is listed either way — GitLab's per-project endpoint has no
+    /// such filter, and naming an archived project is asking for it.
+    #[serde(default)]
+    pub archived: ArchivedFilter,
     #[serde(default)]
     pub order_by: GitlabOrderBy,
     #[serde(default)]
